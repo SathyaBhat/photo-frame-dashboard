@@ -56,7 +56,8 @@ environment variables on the `api` service in
 
 | Variable | Needed | Meaning |
 | --- | --- | --- |
-| `BOM_LOCATION` | yes | BOM geohash for the weather location. |
+| `BOM_PLACE` | yes | BOM place id for the weather location (a letter and digits). Find it with `https://api.bom.gov.au/apikey/v1/locations/places/autocomplete?name=<suburb>`. |
+| `BOM_STATION` | no | Observation station number for current conditions. Without it the place's nearest stations are tried in order. |
 | `HA_URL`, `HA_TOKEN` | no | Home Assistant address and access token. Without them the Home page stays mock. |
 | `HA_HIDE` | no | Comma-separated entities to hide. |
 | `HA_BATTERY_PREFIX` | no | Shared entity prefix of the inverter's sensors, for the Energy page. |

@@ -29,8 +29,10 @@ services:
     container_name: frame-api
     restart: unless-stopped
     environment:
-      # BOM geohash for the weather location. Required: set BOM_LOCATION in the Dokploy app environment.
-      - BOM_LOCATION=${BOM_LOCATION:?set BOM_LOCATION}
+      # BOM place id for the weather location. Required: set BOM_PLACE in the Dokploy app environment.
+      - BOM_PLACE=${BOM_PLACE:?set BOM_PLACE}
+      # Optional observation station number. Without it the place's nearest stations are tried in order.
+      - BOM_STATION=${BOM_STATION:-}
       # Home Assistant (optional). Without HA_URL and HA_TOKEN the frame keeps its mock home screen.
       - HA_URL=${HA_URL:-}
       - HA_TOKEN=${HA_TOKEN:-}

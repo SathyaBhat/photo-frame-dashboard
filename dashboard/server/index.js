@@ -10,11 +10,14 @@ import { choresRoute } from './chores-route.js';
 import { createPhotos, validId } from './photos-service.js';
 import { photosRoute } from './photos-route.js';
 
-var BOM = 'https://api.weather.bom.gov.au/v1';
+var BOM = 'https://api.bom.gov.au/apikey/v1';
 var TTL = 15 * 60 * 1000;
 var PORT = +process.env.PORT || 8080;
-// A BOM geohash (search returns 7 characters, forecasts want 6). Set per deployment, not committed.
-var GEOHASH = (process.env.BOM_LOCATION || '').slice(0, 6);
+// A BOM place id (a letter and digits). Set per deployment, not committed.
+// Find one: https://api.bom.gov.au/apikey/v1/locations/places/autocomplete?name=<suburb>
+var PLACE = (process.env.BOM_PLACE || '').trim();
+// Optional observation station number; by default the place's nearest stations are tried in order.
+var STATION = (process.env.BOM_STATION || '').trim();
 // Home Assistant is optional: without HA_URL and HA_TOKEN the /api/home routes answer 503 and the frame keeps its mock home.
 var HA_URL = (process.env.HA_URL || '').replace(/\/+$/, '');
 var HA_TOKEN = process.env.HA_TOKEN || '';
@@ -39,13 +42,14 @@ var IMMICH_API_KEY = process.env.IMMICH_API_KEY || '';
 // Optional album id: show that album instead of "On this day" memories.
 var IMMICH_ALBUM = (process.env.IMMICH_ALBUM || '').trim();
 if (IMMICH_ALBUM && !validId(IMMICH_ALBUM)) { console.error('IMMICH_ALBUM is not an album id, showing memories instead'); IMMICH_ALBUM = ''; }
-if (!GEOHASH) { console.error('Set BOM_LOCATION to a BOM geohash (find one: https://api.weather.bom.gov.au/v1/locations?search=<suburb>)'); process.exit(1); }
+if (!/^[a-z]\d+$/.test(PLACE)) { console.error('Set BOM_PLACE to a BOM place id (find one: ' + BOM + '/locations/places/autocomplete?name=<suburb>)'); process.exit(1); }
+if (STATION && !/^\d+$/.test(STATION)) { console.error('BOM_STATION is not a station number, using the nearest stations'); STATION = ''; }
 
 async function bom(path, optional) {
   try {
-    var res = await fetch(BOM + path, { headers: { 'user-agent': 'photo-frame-dashboard (home use)' }, signal: AbortSignal.timeout(15000) });
-    if (!res.ok) throw new Error('BOM ' + path + ' -> HTTP ' + res.status);
-    return (await res.json()).data;
+    var res = await fetch(BOM + path, { headers: { 'user-agent': 'photo-frame-dashboard (home use)', accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error('BOM ' + path.split('?')[0] + ' -> HTTP ' + res.status);
+    return await res.json();
   } catch (e) {
     if (optional) return null;
     throw e;
@@ -57,12 +61,44 @@ var trello = TRELLO_KEY && TRELLO_TOKEN && TRELLO_BOARD ? createTrello({ key: TR
 
 var photos = IMMICH_URL && IMMICH_API_KEY ? createPhotos({ url: IMMICH_URL, key: IMMICH_API_KEY, album: IMMICH_ALBUM }) : null;
 
-var location; // timezone rarely changes; fetch once
+// The place's grid cell, coordinates, timezone, précis area and nearby stations rarely change; fetch once.
+var place;
+async function placeInfo() {
+  if (place) return place;
+  var filter = 'nearby_type:bom_stn,capability:SENSOR_TEMPERATURE_DB';
+  var p = (await bom('/locations/places/details/place/' + PLACE + '?filter=' + filter + '&radius=100000&nearby_limit=5')).place;
+  var h = p.location_hierarchy || {}, grid = p.gridcells && p.gridcells.forecast;
+  if (!grid) throw new Error('BOM place ' + PLACE + ' has no forecast grid cell');
+  var stations = STATION ? [STATION] : [h.nearest].concat(h.nearby || []).filter(Boolean).map(function (s) { return s.id; }).slice(0, 3);
+  place = {
+    grid: grid.x + '/' + grid.y, timezone: p.timezone, stations: stations,
+    coord: p.coordinate.longitude + '/' + p.coordinate.latitude,
+    precis: h.precis_fcst && h.precis_fcst.aac
+  };
+  return place;
+}
+
+// Latest reading from the first station that answers.
+async function observations(stations) {
+  for (var i = 0; i < stations.length; i++) {
+    var o = await bom('/observations/latest/' + stations[i] + '/atm/surf_air?include_qc_results=false', true);
+    if (o && o.obs) return o;
+  }
+  return null;
+}
+
 async function fetchWeather() {
-  if (!location) location = await bom('/locations/' + GEOHASH);
-  var base = '/locations/' + GEOHASH;
-  var parts = await Promise.all([bom(base + '/forecasts/hourly'), bom(base + '/forecasts/daily', true), bom(base + '/observations', true)]);
-  return buildWeather({ hourly: parts[0], daily: parts[1], observations: parts[2], timezone: location.timezone, now: new Date() });
+  var p = await placeInfo(), tz = '?timezone=' + encodeURIComponent(p.timezone);
+  var parts = await Promise.all([
+    bom('/forecasts/1hourly/' + p.grid + tz), bom('/forecasts/3hourly/' + p.grid + tz),
+    bom('/forecasts/daily/' + p.grid + tz, true), bom('/forecasts/astro/' + p.coord, true),
+    p.precis ? bom('/forecasts/texts' + tz + '&aac=' + p.precis, true) : null,
+    observations(p.stations)
+  ]);
+  return buildWeather({
+    hourly: parts[0], threeHourly: parts[1], daily: parts[2], astro: parts[3], texts: parts[4], observations: parts[5],
+    timezone: p.timezone, now: new Date()
+  });
 }
 
 var cache = { at: 0, data: null, inflight: null };
@@ -239,4 +275,4 @@ createServer(async function (req, res) {
     }
   }
   send(res, 404, { error: 'not found' });
-}).listen(PORT, function () { console.log('frame-server listening on ' + PORT + ', BOM ' + GEOHASH + ', HA ' + (HA_URL && HA_TOKEN ? 'on' : 'off') + ', calendar ' + (GCAL_ICS_URL ? 'on' : 'off') + ', trello ' + (trello ? 'on' : 'off') + ', immich ' + (photos ? (IMMICH_ALBUM ? 'album' : 'memories') : 'off')); });
+}).listen(PORT, function () { console.log('frame-server listening on ' + PORT + ', BOM ' + PLACE + ', HA ' + (HA_URL && HA_TOKEN ? 'on' : 'off') + ', calendar ' + (GCAL_ICS_URL ? 'on' : 'off') + ', trello ' + (trello ? 'on' : 'off') + ', immich ' + (photos ? (IMMICH_ALBUM ? 'album' : 'memories') : 'off')); });
