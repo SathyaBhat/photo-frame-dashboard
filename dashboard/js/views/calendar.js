@@ -108,7 +108,7 @@
       }).join('') + '</div>' +
       nowLine([day]) + '</div>' +
       '</div></div>';
-    var empty = !App.timedOn(day).length ? '<div class="cal-empty serif">Nothing on the calendar.<br><i>A rare, quiet day.</i></div>' : '';
+    var empty = !App.timedOn(day).length && !allDay.length ? '<div class="cal-empty serif">Nothing on the calendar.<br><i>A rare, quiet day.</i></div>' : '';
     return '<div class="cal-day">' + ad + grid + empty + '</div>';
   }
 
