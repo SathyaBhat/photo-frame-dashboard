@@ -14,6 +14,9 @@ export var SERIES = {
   export: 'feedin_power'
 };
 
+// Battery state of charge (%), drawn as its own chart and kept out of the kW series and totals.
+export var SOC = 'soc';
+
 // Offset (ms) of a time zone from UTC at an instant.
 function offsetMs(ms, tz) {
   var p = {};
@@ -60,6 +63,17 @@ export function buildEnergy(input) {
     out.series[k] = arr;
     out.totals[k] = Math.round(arr.reduce(function (a, v) { return a + v; }, 0) * STEP_MS / 36e5 * 10) / 10; // kWh
   });
+  // State of charge: sample-and-hold like the rest, but null until the first reading and absent with no data.
+  var soc = (input.history && input.history.soc) || [];
+  if (soc.length) {
+    var arr = new Array(n), j = 0, last = null;
+    for (var i = 0; i < n; i++) {
+      var t = start + i * STEP_MS;
+      while (j < soc.length && soc[j][0] <= t) { if (isFinite(soc[j][1])) last = Math.max(0, Math.min(100, soc[j][1])); j++; }
+      arr[i] = last === null ? null : Math.round(last * 10) / 10;
+    }
+    out.soc = arr;
+  }
   return out;
 }
 
@@ -73,5 +87,6 @@ export function parseHistory(reply, prefix) {
   });
   var out = {};
   Object.keys(SERIES).forEach(function (k) { out[k] = byId[prefix + '_' + SERIES[k]] || []; });
+  out.soc = byId[prefix + '_' + SOC] || [];
   return out;
 }

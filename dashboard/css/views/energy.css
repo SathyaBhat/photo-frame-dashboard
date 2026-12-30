@@ -23,6 +23,9 @@
 .en-home { fill: none; stroke: var(--ink); stroke-width: 3; stroke-linejoin: round; }
 .en-cursor { stroke: var(--ink); stroke-width: 2; display: none; }
 .en-hit { fill: transparent; }
+.en-soc-chart { flex: none; height: 96px; }
+.en-soc-chart[hidden] { display: none; }
+.en-reserve { stroke: var(--mute); stroke-width: 1.5; stroke-dasharray: 6 5; }
 .en-msg { height: 100%; display: grid; place-items: center; color: var(--mute); font-size: 22px; font-weight: 700; }
 .en-readout { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; font-size: 17px; min-height: 26px; }
 .en-readout > b { font-size: 17px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; margin-right: 4px; }

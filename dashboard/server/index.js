@@ -1,7 +1,7 @@
 // Tiny LAN API for the photo frame. Credentials and upstream fetching live here, never in the browser.
 import { createServer } from 'node:http';
 import { buildWeather } from './weather-map.js';
-import { buildEnergy, parseHistory, dayStart, localDay, nextDay } from './energy-map.js';
+import { buildEnergy, parseHistory, dayStart, localDay, nextDay, SERIES as ENERGY_SERIES, SOC } from './energy-map.js';
 import { buildHome, buildBattery, buildCommand, BadRequest } from './ha-map.js';
 import { createCalendar, fetchFeed } from './calendar-service.js';
 import { createTrello } from './trello-service.js';
@@ -174,7 +174,7 @@ async function energy(day) {
   }
   var key = day || 'now', hit = energyCache[key];
   if (hit && now - hit.at < (day ? 10 * 60000 : 60000)) return hit.data;
-  var ids = ['meter_2_power', 'loads_power', 'bat_discharge_power', 'bat_charge_power', 'grid_consumption_power', 'feedin_power']
+  var ids = Object.values(ENERGY_SERIES).concat([SOC])
     .map(function (k) { return HA_BATTERY_PREFIX + '_' + k; }).join(',');
   var res = await ha('history/period/' + new Date(start).toISOString() + '?end_time=' + new Date(end).toISOString() + '&filter_entity_id=' + ids + '&minimal_response&no_attributes');
   var data = buildEnergy({ start: start, end: end, history: parseHistory(await res.json(), HA_BATTERY_PREFIX) });

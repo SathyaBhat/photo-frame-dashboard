@@ -4,6 +4,7 @@
   var D = window.DATA;
   var V = { el: null, day: null, data: null, error: false, loading: false, at: 0, timer: null, sel: null, focus: null };
   var W = 1150, H = 300, PL = 46, PB = 26, PT = 8, STALE_MS = 60 * 1000;
+  var SH = 110, SPT = 8, SPB = 8, SOC_COLOR = '#0097A7'; // state-of-charge chart, under the power chart
   // Every series is drawn from zero on one positive axis (they overlap rather than stack).
   // Charging and discharge never happen together, and neither do grid in and out.
   var SERIES = [
@@ -88,6 +89,37 @@
       '<rect class="en-hit" x="' + PL + '" y="0" width="' + iw + '" height="' + H + '"/></svg>';
   }
 
+  // Battery state of charge (0-100 %) on the same time axis as the power chart, with the reserve dashed.
+  function socChart(e) {
+    var iw = W - PL, ih = SH - SPT - SPB, reserve = (D.battery || {}).reserve;
+    function x(i) { return PL + (e.n > 1 ? i / (e.n - 1) : 0) * iw; }
+    function y(v) { return SPT + (100 - v) / 100 * ih; }
+    // One path per unbroken run of readings, so gaps before the first reading stay empty.
+    var fill = '', d = '', seg = '', runStart = -1, i, v;
+    for (i = 0; i <= e.n; i++) {
+      v = i < e.n ? e.soc[i] : null;
+      if (v != null) {
+        seg += (runStart < 0 ? 'M' : 'L') + x(i).toFixed(1) + ',' + y(v).toFixed(1);
+        if (runStart < 0) runStart = i;
+      } else if (runStart >= 0) {
+        d += seg;
+        fill += seg + 'L' + x(i - 1).toFixed(1) + ',' + y(0).toFixed(1) + 'L' + x(runStart).toFixed(1) + ',' + y(0).toFixed(1) + 'Z';
+        seg = ''; runStart = -1;
+      }
+    }
+    var grid = '';
+    [100, 50, 0].forEach(function (t) {
+      grid += '<line x1="' + PL + '" x2="' + W + '" y1="' + y(t).toFixed(1) + '" y2="' + y(t).toFixed(1) + '" class="' + (t === 0 ? 'en-zero' : 'en-grid') + '"/>' +
+        '<text x="' + (PL - 8) + '" y="' + (y(t) + 5).toFixed(1) + '" class="en-tick" text-anchor="end">' + t + '%</text>';
+    });
+    if (reserve > 0) grid += '<line x1="' + PL + '" x2="' + W + '" y1="' + y(reserve).toFixed(1) + '" y2="' + y(reserve).toFixed(1) + '" class="en-reserve"/>';
+    return '<svg class="en-svg en-soc" viewBox="0 0 ' + W + ' ' + SH + '" preserveAspectRatio="none">' + grid +
+      '<path d="' + fill + '" fill="' + SOC_COLOR + '" fill-opacity=".2"/>' +
+      '<path d="' + d + '" fill="none" stroke="' + SOC_COLOR + '" stroke-width="2.5" stroke-linejoin="round"/>' +
+      '<line class="en-cursor" x1="0" x2="0" y1="' + SPT + '" y2="' + (SH - SPB) + '"/>' +
+      '<rect class="en-hit" x="' + PL + '" y="0" width="' + iw + '" height="' + SH + '"/></svg>';
+  }
+
   function readout(e, i) {
     var t = new Date(e.start + i * e.step);
     var when = new Intl.DateTimeFormat('en-AU', { weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: e.zone }).format(t);
@@ -95,7 +127,8 @@
     function item(key, name, color, val, cls) {
       return '<button class="en-key' + (V.focus === key ? ' is-focus' : V.focus ? ' is-dim' : '') + '" data-series="' + key + '"><i class="' + (cls || '') + '" style="background:' + color + '"></i>' + name + ' <b class="num">' + kw(val) + '</b> kW</button>';
     }
-    return '<b>' + when + '</b>' + SERIES.map(function (d) { return item(d[0], d[1], d[2], s[d[0]][i]); }).join('') + item('home', 'Home', '#111111', s.home[i], 'en-home-key');
+    var soc = e.soc && e.soc[i] != null ? '<span class="en-key"><i style="background:' + SOC_COLOR + '"></i>Battery <b class="num">' + Math.round(e.soc[i]) + '</b>%</span>' : '';
+    return '<b>' + when + '</b>' + SERIES.map(function (d) { return item(d[0], d[1], d[2], s[d[0]][i]); }).join('') + item('home', 'Home', '#111111', s.home[i], 'en-home-key') + soc;
   }
 
   function setCursor(i) {
@@ -103,26 +136,26 @@
     if (!e || !e.n) return;
     i = Math.max(0, Math.min(e.n - 1, i));
     V.sel = i;
-    var svg = V.el.querySelector('.en-svg'), cur = svg && svg.querySelector('.en-cursor');
-    if (cur) {
-      var cx = PL + (e.n > 1 ? i / (e.n - 1) : 0) * (W - PL);
+    var cx = PL + (e.n > 1 ? i / (e.n - 1) : 0) * (W - PL);
+    [].forEach.call(V.el.querySelectorAll('.en-cursor'), function (cur) {
       cur.setAttribute('x1', cx); cur.setAttribute('x2', cx); cur.style.display = 'block';
-    }
+    });
     V.el.querySelector('.en-readout').innerHTML = readout(e, i);
   }
 
   function bindChart() {
-    var hit = V.el.querySelector('.en-hit'), svg = V.el.querySelector('.en-svg');
-    if (!hit) return;
-    function at(ev) {
-      var r = svg.getBoundingClientRect(), fx = (ev.clientX - r.left) / r.width * W;
-      setCursor(Math.round((fx - PL) / (W - PL) * (V.data.n - 1)));
-    }
-    var down = false;
-    svg.addEventListener('pointerdown', function (ev) { down = true; try { svg.setPointerCapture(ev.pointerId); } catch (err) {} at(ev); });
-    svg.addEventListener('pointermove', function (ev) { if (down) at(ev); });
-    svg.addEventListener('pointerup', function () { down = false; });
-    svg.addEventListener('pointercancel', function () { down = false; });
+    // Both charts share the time axis, so dragging on either moves the one cursor.
+    [].forEach.call(V.el.querySelectorAll('.en-svg'), function (svg) {
+      function at(ev) {
+        var r = svg.getBoundingClientRect(), fx = (ev.clientX - r.left) / r.width * W;
+        setCursor(Math.round((fx - PL) / (W - PL) * (V.data.n - 1)));
+      }
+      var down = false;
+      svg.addEventListener('pointerdown', function (ev) { down = true; try { svg.setPointerCapture(ev.pointerId); } catch (err) {} at(ev); });
+      svg.addEventListener('pointermove', function (ev) { if (down) at(ev); });
+      svg.addEventListener('pointerup', function () { down = false; });
+      svg.addEventListener('pointercancel', function () { down = false; });
+    });
   }
 
   // ------------------------------------------------------------ paint
@@ -149,21 +182,23 @@
 
   function paintChart() {
     if (!V.el) return;
-    var box = V.el.querySelector('.en-chart'), tot = V.el.querySelector('.en-totals'), ro = V.el.querySelector('.en-readout'), e = V.data;
+    var box = V.el.querySelector('.en-chart'), sbox = V.el.querySelector('.en-soc-chart'), tot = V.el.querySelector('.en-totals'), ro = V.el.querySelector('.en-readout'), e = V.data;
     V.el.querySelector('.en-day').textContent = V.day ? dayLabel(V.day) : 'Last 24 hours';
     V.el.querySelector('[data-next]').disabled = !V.day;
     V.el.querySelector('[data-now]').classList.toggle('is-on', !V.day);
     if (!e || e.day !== V.day) {
       box.innerHTML = '<div class="en-msg">' + (V.error ? 'Couldn’t load history · tap to retry' : 'Loading…') + '</div>';
-      tot.innerHTML = ''; ro.innerHTML = '';
+      tot.innerHTML = ''; ro.innerHTML = ''; sbox.innerHTML = ''; sbox.hidden = true;
       return;
     }
     if (e.empty) {
       box.innerHTML = '<div class="en-msg">No history for this day</div>';
-      tot.innerHTML = ''; ro.innerHTML = '';
+      tot.innerHTML = ''; ro.innerHTML = ''; sbox.innerHTML = ''; sbox.hidden = true;
       return;
     }
     box.innerHTML = chart(e);
+    sbox.hidden = !e.soc;
+    sbox.innerHTML = e.soc ? socChart(e) : '';
     tot.innerHTML = totals(e);
     bindChart();
     setCursor(V.sel == null ? e.n - 1 : V.sel);
@@ -182,7 +217,7 @@
           '<button class="icon-btn" data-next aria-label="Next day">' + App.icon('right', 26) + '</button>' +
           '<button class="btn en-now" data-now>Last 24 h</button></div></header>' +
           '<div class="en-tiles"></div>' +
-          '<div class="en-card"><div class="en-chart"></div><div class="en-readout"></div></div>' +
+          '<div class="en-card"><div class="en-chart"></div><div class="en-soc-chart" hidden></div><div class="en-readout"></div></div>' +
           '<div class="en-totals"></div></div>';
         el.addEventListener('click', function (ev) {
           var b;

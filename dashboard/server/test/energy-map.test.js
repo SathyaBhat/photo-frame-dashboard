@@ -40,3 +40,16 @@ test('parseHistory maps entity ids back to series', function () {
   assert.deepEqual(h.solar, [[Date.parse('2026-10-15T00:00:00Z'), 1.5], [Date.parse('2026-10-15T00:10:00Z'), 2]]);
   assert.deepEqual(h.home, []);
 });
+
+test('buildEnergy adds state of charge as a held, clamped percent series', function () {
+  var h = { soc: [[STEP_MS, 55], [2 * STEP_MS + 1, 104], [3 * STEP_MS, NaN]] };
+  var e = buildEnergy({ start: 0, end: 4 * STEP_MS, history: h });
+  assert.deepEqual(e.soc, [null, 55, 55, 100]);
+  assert.equal(e.totals.soc, undefined);
+  assert.equal(buildEnergy({ start: 0, end: STEP_MS, history: {} }).soc, undefined);
+});
+
+test('parseHistory picks up the soc sensor', function () {
+  var reply = [[{ entity_id: 'sensor.inv_soc', state: '80', last_changed: '2026-10-15T00:00:00+00:00' }]];
+  assert.deepEqual(parseHistory(reply, 'sensor.inv').soc, [[Date.parse('2026-10-15T00:00:00Z'), 80]]);
+});
